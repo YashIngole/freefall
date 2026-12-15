@@ -34,6 +34,9 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
 WHEEL_DELTA = 120
+# Windows sends three lines per 120-unit wheel notch by default; OSEvent deltas
+# are in lines (like CGEvent's line unit), so one line is 40 wheel units.
+WHEEL_UNITS_PER_LINE = WHEEL_DELTA // 3
 
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
@@ -99,12 +102,16 @@ def normalize_absolute(x: float, y: float, left: int, top: int, width: int, heig
     """Virtual-screen pixel -> SendInput ABSOLUTE 0..65535 coordinates."""
 
     def axis(value: float, origin: int, span: int) -> int:
-        if span <= 1:
+        if span <= 0:
             return 0
-        scaled = round((value - origin) * 65535 / (span - 1))
+        scaled = round((value - origin) * 65536 / span)
         return max(0, min(65535, int(scaled)))
 
     return axis(x, left, width), axis(y, top, height)
+
+
+def _clamp_wheel(value: int) -> int:
+    return max(-(1 << 31), min((1 << 31) - 1, value))
 
 
 # Canonical key names from act/keys.py -> Windows virtual-key codes.
@@ -132,7 +139,9 @@ VK_NAMES.update(
 )
 
 # Virtual keys that need KEYEVENTF_EXTENDEDKEY for scan-code based apps.
-EXTENDED_VKS = frozenset({0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x5C, 0xA3, 0xA5})
+EXTENDED_VKS = frozenset(
+    {0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x5C, 0xA3, 0xA5, 0xAD, 0xAE, 0xAF}
+)
 
 BUTTON_DOWN = {"left": MOUSEEVENTF_LEFTDOWN, "right": MOUSEEVENTF_RIGHTDOWN, "middle": MOUSEEVENTF_MIDDLEDOWN}
 BUTTON_UP = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP, "middle": MOUSEEVENTF_MIDDLEUP}
@@ -215,9 +224,9 @@ class WindowsBackend:
                 # = down (Windows wheel negative = down), horizontal positive =
                 # left (Windows HWHEEL positive = right).
                 if e.dy:
-                    inputs.append(_mouse_input(MOUSEEVENTF_WHEEL, data=e.dy * WHEEL_DELTA))
+                    inputs.append(_mouse_input(MOUSEEVENTF_WHEEL, data=_clamp_wheel(e.dy * WHEEL_UNITS_PER_LINE)))
                 if e.dx:
-                    inputs.append(_mouse_input(MOUSEEVENTF_HWHEEL, data=-e.dx * WHEEL_DELTA))
+                    inputs.append(_mouse_input(MOUSEEVENTF_HWHEEL, data=_clamp_wheel(-e.dx * WHEEL_UNITS_PER_LINE)))
             self._dispatch(inputs)
             return
         if e.kind in {"key_down", "key_up"}:

@@ -47,17 +47,15 @@ def test_key_map_covers_shared_key_names():
     assert W.VK_NAMES["option"] == 0xA4  # Alt
     assert W.VK_NAMES["escape"] == 0x1B and W.VK_NAMES["return"] == 0x0D
     assert W.EXTENDED_VKS <= set(W.VK_NAMES.values())
+    assert {0xAD, 0xAE, 0xAF} <= W.EXTENDED_VKS  # mute / volume keys are extended
 
 
 def test_normalize_absolute_handles_multi_monitor_and_clamps():
     from freefall.act.windows import normalize_absolute
 
     assert normalize_absolute(0, 0, 0, 0, 1920, 1080) == (0, 0)
-    assert normalize_absolute(1919, 1079, 0, 0, 1920, 1080) == (65535, 65535)
-    assert normalize_absolute(0, 0, -1920, -200, 3200, 1280) == (
-        round(1920 * 65535 / 3199),
-        round(200 * 65535 / 1279),
-    )
+    assert normalize_absolute(1919, 1079, 0, 0, 1920, 1080) == (65502, 65475)
+    assert normalize_absolute(0, 0, -1920, -200, 3200, 1280) == (39322, 10240)
     assert normalize_absolute(-9999, 9999, 0, 0, 1920, 1080) == (0, 65535)
 
 
@@ -71,8 +69,8 @@ def test_mouse_move_is_absolute_virtual_desk_and_tagged(backend):
     inp = sent[0][0]
     assert inp.type == W.INPUT_MOUSE
     assert inp.mi.dwFlags == (W.MOUSEEVENTF_MOVE | W.MOUSEEVENTF_ABSOLUTE | W.MOUSEEVENTF_VIRTUALDESK)
-    assert inp.mi.dx == round(959.5 * 65535 / 1919)
-    assert inp.mi.dy == round(539.5 * 65535 / 1079)
+    assert inp.mi.dx == round(959.5 * 65536 / 1920)
+    assert inp.mi.dy == round(539.5 * 65536 / 1080)
     assert inp.mi.dwExtraInfo == OUR_TAG
 
 
@@ -89,6 +87,8 @@ def test_mouse_buttons(backend):
     assert [i.mi.dwFlags for i in sent[-1]] == [W.MOUSEEVENTF_RIGHTUP]
     b.post(OSEvent("mouse_move", 30, 40))  # moving while a button is held is a drag on Windows
     assert [i.mi.dwFlags for i in sent[-1]] == [W.MOUSEEVENTF_MOVE | W.MOUSEEVENTF_ABSOLUTE | W.MOUSEEVENTF_VIRTUALDESK]
+    with pytest.raises(ValueError, match="unknown mouse button"):
+        b.post(OSEvent("mouse_down", 1, 2, button="thumb"))
 
 
 def test_scroll_directions_and_wheel_units(backend):
@@ -101,8 +101,11 @@ def test_scroll_directions_and_wheel_units(backend):
     assert inputs[0].mi.dwFlags & W.MOUSEEVENTF_MOVE
     wheels = [i for i in inputs if i.mi.dwFlags in {W.MOUSEEVENTF_WHEEL, W.MOUSEEVENTF_HWHEEL}]
     assert [i.mi.dwFlags for i in wheels] == [W.MOUSEEVENTF_WHEEL, W.MOUSEEVENTF_HWHEEL]
-    assert signed32(wheels[0].mi.mouseData) == -360  # 3 lines down
-    assert signed32(wheels[1].mi.mouseData) == 240  # 2 lines right
+    assert signed32(wheels[0].mi.mouseData) == -120  # 3 lines down at 40 units/line
+    assert signed32(wheels[1].mi.mouseData) == 80  # 2 lines right
+    b.post(OSEvent("scroll", 10, 20, dy=-100_000_000))  # clamps instead of wrapping sign
+    wheel = [i for i in sent[-1] if i.mi.dwFlags == W.MOUSEEVENTF_WHEEL][0]
+    assert signed32(wheel.mi.mouseData) == -(1 << 31)
 
 
 def test_key_events_use_virtual_keys_scan_codes_and_tags(backend):
@@ -165,6 +168,29 @@ def test_send_input_failure_surfaces_uipi(backend):
     with pytest.raises(ValueError, match="unknown event kind"):
         b._dispatch = lambda inputs: None
         b.post(OSEvent("bogus"))
+
+
+def test_dispatch_passes_count_buffer_and_input_size():
+    from freefall.act import windows as W
+    from freefall.act.events import HeldState, plan_events
+    from freefall.act.mapping import Mapping
+    from freefall.commands import parse_line
+
+    calls = []
+
+    class FakeUser32:
+        def SendInput(self, count, array, size):
+            calls.append((count, size))
+            return count
+
+    b = W.WindowsBackend()
+    b._virtual_screen = lambda: (0, 0, 1920, 1080)
+    b._user32 = FakeUser32()
+    mapping = Mapping(1920, 1080, 0, 0, 1920, 1080)
+    for event in plan_events(parse_line("double 10 20"), mapping, HeldState()):
+        b.post(event)
+    assert calls and all(size == ctypes.sizeof(W.INPUT) for _count, size in calls)
+    assert sum(count for count, _size in calls) == 9  # move + 4 * (move + button)
 
 
 def test_backend_factory_selects_by_platform():

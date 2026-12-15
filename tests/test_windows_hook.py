@@ -1,9 +1,10 @@
-"""Windows low-level input hooks: parsing logic + hook install/stop smoke test.
+"""Windows low-level input hooks: parsing logic + hook install/stop checks.
 
 No user input is synthesized; the hook is installed and immediately removed.
 """
 from __future__ import annotations
 
+import ctypes
 import sys
 
 import pytest
@@ -17,6 +18,7 @@ def test_keyboard_event_filtering():
     from freefall.act.interrupt_win import WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, KBDLLHOOKSTRUCT, key_event
 
     assert ESC_KEYCODE == 0x1B
+    assert ctypes.sizeof(KBDLLHOOKSTRUCT) == (24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 20)
     info = KBDLLHOOKSTRUCT(0x1B, 1, 0, 0, 0)
     assert key_event(WM_KEYDOWN, info) == ("key_down", 0x1B, False)
     assert key_event(WM_SYSKEYDOWN, info) == ("key_down", 0x1B, False)
@@ -31,6 +33,7 @@ def test_mouse_event_filtering():
     from freefall.act import interrupt_win as I
     from freefall.act.events import OUR_TAG
 
+    assert ctypes.sizeof(I.MSLLHOOKSTRUCT) == (32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24)
     info = I.MSLLHOOKSTRUCT(wintypes.POINT(10, 20), 0, 0, 0, 0)
     assert I.mouse_event(I.WM_MOUSEMOVE, info) == ("mouse_move", False)
     assert I.mouse_event(I.WM_LBUTTONDOWN, info) == ("mouse_down", False)
@@ -48,9 +51,28 @@ def test_hooks_install_and_stop_cleanly():
     from freefall.act.interrupt import UserInputMonitor
     from freefall.safety.killswitch import KillSwitch
 
-    mon = UserInputMonitor(KillSwitch()).start()
+    mon = UserInputMonitor(KillSwitch(), on_user_input=lambda _kind: None).start()
     try:
         assert mon.error is None
     finally:
         mon.stop()
     assert getattr(mon, "_hook_thread_id", None) is None
+    assert mon._hook_procs is None
+    assert mon._thread is not None and not mon._thread.is_alive()
+    mon.stop()  # idempotent
+
+
+def test_hook_setup_exception_sets_error(monkeypatch):
+    from freefall.act import interrupt_win
+    from freefall.act.interrupt import UserInputMonitor
+    from freefall.safety.killswitch import KillSwitch
+
+    def boom(_monitor):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(interrupt_win, "run_hook", boom)
+    mon = UserInputMonitor(KillSwitch()).start()
+    try:
+        assert mon.error is not None and "boom" in mon.error
+    finally:
+        mon.stop()

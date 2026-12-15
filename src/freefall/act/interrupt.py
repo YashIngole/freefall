@@ -55,12 +55,17 @@ class UserInputMonitor:
         return time.monotonic() - self.last_user_input
 
     def _run(self) -> None:
-        if sys.platform == "win32":
-            from .interrupt_win import run_hook
+        try:
+            if sys.platform == "win32":
+                from .interrupt_win import run_hook
 
-            run_hook(self)
-            return
-        self._run_quartz()
+                run_hook(self)
+                return
+            self._run_quartz()
+        except Exception as exc:
+            if self.error is None:
+                self.error = f"input monitor failed: {type(exc).__name__}: {exc}"[:200]
+            self._ready.set()
 
     def _run_quartz(self) -> None:
         try:
@@ -118,7 +123,8 @@ class UserInputMonitor:
     def start(self) -> "UserInputMonitor":
         self._thread = threading.Thread(target=self._run, name="freefall-input-tap", daemon=True)
         self._thread.start()
-        self._ready.wait(2.0)
+        if not self._ready.wait(2.0) and self.error is None:
+            self.error = "input monitor did not start within 2 s"
         return self
 
     def stop(self) -> None:
