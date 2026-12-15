@@ -394,6 +394,8 @@ async def _run_async(args, cfg: Config) -> int:
                 why = "needs the Windows input hook" if sys.platform == "win32" else "needs Input Monitoring"
                 out(f"refusing --live without the input tap ({why}). Use --no-tap to override.")
                 capturer.stop()
+                tele.close()
+                tasks.close()
                 return 2
         else:
             out("input tap on: Esc twice within 1 s stops everything" + ("; your input pauses the agent" if live else ""))

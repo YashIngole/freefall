@@ -34,6 +34,22 @@ def test_windows_capture_backend_selection():
     assert isinstance(backends.make_backend("mss"), backends.MSSBackend)
     with pytest.raises(backends.CaptureError, match="macOS-only"):
         backends.make_backend("sck")
+    with pytest.raises(backends.CaptureError, match="exclude-app"):
+        backends.make_backend("auto", ["com.example.app"])
+
+
+def test_windows_cursor_position_returns_floats():
+    from freefall.capture.displays import cursor_position
+
+    x, y = cursor_position()
+    assert isinstance(x, float) and isinstance(y, float)
+
+
+def test_windows_doctor_fixes_has_no_macos_fixes():
+    from freefall.cli import _perm_checks_windows, doctor_fixes
+    from freefall.config import Config
+
+    assert doctor_fixes(_perm_checks_windows(), {"openrouter"}, set(), Config()) == []
 
 
 def test_windows_doctor_permission_rows_need_no_macos_fixes():

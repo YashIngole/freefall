@@ -151,6 +151,8 @@ def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = No
         # the portable mss (GDI) backend is the capture path.
         if prefer in ("sck", "screencapturekit"):
             raise CaptureError("sck is macOS-only; use --capture-backend mss on Windows")
+        if exclude_bundle_ids:
+            raise CaptureError("--exclude-app is not supported by the mss capture backend on Windows")
         if prefer in ("auto", "mss"):
             try:
                 return MSSBackend()
