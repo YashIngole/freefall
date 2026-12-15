@@ -49,7 +49,7 @@ def test_windows_doctor_fixes_has_no_macos_fixes():
     from freefall.cli import _perm_checks_windows, doctor_fixes
     from freefall.config import Config
 
-    assert doctor_fixes(_perm_checks_windows(), {"openrouter"}, set(), Config()) == []
+    assert doctor_fixes(_perm_checks_windows(), {"openrouter"}, set(), Config(provider="fake:demo")) == []
 
 
 def test_windows_doctor_permission_rows_need_no_macos_fixes():
