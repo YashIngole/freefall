@@ -8,6 +8,10 @@ from ..commands import Command
 from .keys import KEY_CODES, MODIFIERS, flags_for
 from .mapping import Mapping
 
+# Marks our injected events in the OS event stream (kCGEventSourceUserData on
+# macOS, dwExtraInfo on Windows) so the listen-only interrupt monitor ignores them.
+OUR_TAG = 0x05C7D1FE
+
 
 @dataclass
 class OSEvent:

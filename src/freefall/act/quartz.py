@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import time
 
-from .events import OSEvent
-
-OUR_TAG = 0x05C7D1FE  # "freefall" marker in kCGEventSourceUserData
+from .events import OUR_TAG, OSEvent
 
 
 class QuartzBackend:

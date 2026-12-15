@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
@@ -30,6 +31,12 @@ DENY_TEXT = re.compile(
     r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
     re.I,
 )
+WINDOWS_DENY_TEXT = re.compile(
+    DENY_TEXT.pattern + r"|(Remove-Item\b[^\n]*-Recurse|\brd\s+/s\b|\brmdir\s+/s\b|\bdel\s+/[a-z]+|"
+    r"\bformat\s+[a-z]:|\bdiskpart\b|\breg\s+delete\b|\b(irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b"
+    r"[^\n]*\|\s*(iex|Invoke-Expression)\b)",
+    re.I,
+)
 CONFIRM_COMBOS = [
     {"cmd", "delete"},
     {"cmd", "shift", "delete"},
@@ -38,12 +45,27 @@ CONFIRM_COMBOS = [
     {"cmd", "option", "escape"},
     {"cmd", "control", "q"},
 ]
+# cmd is the Windows key and option is Alt on Windows; Win+L locks the session
+# and Win+R opens the Run dialog, so they must never be treated as safe.
+WINDOWS_CONFIRM_COMBOS = CONFIRM_COMBOS + [
+    {"cmd", "l"},
+    {"cmd", "r"},
+    {"option", "f4"},
+    {"shift", "forwarddelete"},
+    {"control", "option", "forwarddelete"},
+]
 SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end", "space"}
 # Navigation / clipboard / view combos that cannot send, delete or buy anything.
 SAFE_COMBOS = [
     {"cmd", "l"}, {"cmd", "t"}, {"cmd", "f"}, {"cmd", "c"}, {"cmd", "a"}, {"cmd", "z"},
     {"cmd", "space"}, {"cmd", "tab"}, {"cmd", "shift", "t"}, {"cmd", "r"}, {"cmd", "["}, {"cmd", "]"},
     {"cmd", "="}, {"cmd", "-"}, {"shift", "tab"}, {"cmd", "shift", "tab"}, {"control", "tab"},
+]
+WINDOWS_SAFE_COMBOS = [
+    {"control", "l"}, {"control", "t"}, {"control", "f"}, {"control", "c"}, {"control", "a"}, {"control", "z"},
+    {"control", "space"}, {"option", "tab"}, {"control", "shift", "t"}, {"control", "["}, {"control", "]"},
+    {"control", "="}, {"control", "-"}, {"shift", "tab"}, {"control", "shift", "tab"}, {"control", "tab"},
+    {"cmd", "e"}, {"cmd", "tab"},
 ]
 CHECK_VERBS = {"click", "double", "drag", "type", "press"}
 
@@ -77,6 +99,7 @@ class SafetyGate:
         levels: int = 5,
         confirm: Callable[[Command, Verdict], Awaitable[bool]] | None = None,
         live: bool = False,
+        platform: str | None = None,
     ):
         self.decider = decider
         self.fallback = LocalDecider()
@@ -86,11 +109,14 @@ class SafetyGate:
         self.levels = levels
         self.confirm = confirm
         self.live = live
+        self.platform = platform or sys.platform
         self.held: set[str] = set()
 
     def rule_check(self, cmd: Command) -> Verdict | None:
-        if cmd.verb == "type" and DENY_TEXT.search(cmd.args["text"]):
-            return Verdict("deny", "dangerous shell text")
+        if cmd.verb == "type":
+            deny = WINDOWS_DENY_TEXT if self.platform == "win32" else DENY_TEXT
+            if deny.search(cmd.args["text"]):
+                return Verdict("deny", "dangerous shell text")
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")
         if cmd.verb == "press":
@@ -98,7 +124,8 @@ class SafetyGate:
                     for k in cmd.args["keys"]}
             if {"cmd", "v"} <= keys or {"control", "v"} <= keys:
                 return Verdict("confirm", "clipboard contents are unknown")
-            if any(c <= keys for c in CONFIRM_COMBOS):
+            combos = WINDOWS_CONFIRM_COMBOS if self.platform == "win32" else CONFIRM_COMBOS
+            if any(c <= keys for c in combos):
                 return Verdict("confirm", f"irreversible key combo {'+'.join(cmd.args['keys'])}")
         return None
 
@@ -109,7 +136,8 @@ class SafetyGate:
             return False
         if cmd.verb == "press":
             keys = set(cmd.args["keys"])
-            return not (keys <= SAFE_KEYS or keys in SAFE_COMBOS)
+            safe = WINDOWS_SAFE_COMBOS if self.platform == "win32" else SAFE_COMBOS
+            return not (keys <= SAFE_KEYS or keys in safe)
         return True
 
     async def risk(self, cmd: Command, frame: Frame | None, context: str) -> tuple[float | None, float, str]:

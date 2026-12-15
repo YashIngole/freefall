@@ -91,6 +91,19 @@ source .venv/bin/activate
 pip install -e ".[dev]"            # add ,voice for the microphone: ".[dev,voice]"
 ```
 
+### Windows (CLI only)
+
+Requires Windows 10/11 and Python 3.11+ (or [uv](https://docs.astral.sh/uv/)). The menu-bar app is macOS-only; on Windows Freefall runs from PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\pip install -e ".[dev]"
+.\.venv\Scripts\freefall doctor
+.\.venv\Scripts\freefall run --provider fake:demo --decider local --text "show me a dry run"
+```
+
+Capture uses `mss`; `--live` sends input with `SendInput` behind the same safety gate, and the input hook stops on Esc twice or user input. Not on Windows: the app and its Background/Drive modes, `--exclude-app`, the accessibility tree (pixels still work), and `bench live`. Config is read from `%APPDATA%\freefall\config.toml`, `~/.config/freefall/config.toml` and `.\freefall.toml`.
+
 Grant Screen Recording, Accessibility and Input Monitoring to the terminal you run it from, then check your setup. `doctor` shows permissions, which API keys it can see (names only, never values) and which models answer, then lists what to fix in plain words, with the exact System Settings page to open:
 
 ```bash
@@ -330,7 +343,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **The app says it cannot find its brain.** Run `make app` in the Freefall folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows or Linux?** Not yet. Freefall is macOS 14 or later.
+**Windows or Linux?** Windows 10/11 is supported through the Python CLI and brain (see [Windows (CLI only)](#windows-cli-only)); the menu-bar app is macOS 14 or later. Linux is not supported yet.
 
 ## Roadmap
 

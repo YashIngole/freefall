@@ -1,6 +1,8 @@
 """Planner prompt and per-turn context."""
 from __future__ import annotations
 
+import sys
+
 from ..types import Frame
 
 SYSTEM_PROMPT = """You are Freefall, an agent that operates a macOS computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
@@ -36,6 +38,27 @@ How to work:
 """
 
 
+WINDOWS_PROMPT = (
+    SYSTEM_PROMPT.replace("operates a macOS computer", "operates a Windows computer")
+    .replace(
+        "press cmd+l, press return, press cmd+shift+t",
+        "press control+l, press return, press control+shift+t",
+    )
+    .replace(
+        "Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, "
+        "cmd+t opens a new tab, cmd+tab switches apps.",
+        "Key names in the grammar are shared with macOS: cmd is the Windows key, option is Alt, "
+        "control is Ctrl. Prefer keyboard shortcuts: press cmd opens the Start menu, control+l focuses "
+        "a browser address bar, control+t opens a new tab, option+tab switches apps.",
+    )
+    .replace(
+        "press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, "
+        "type the item name, then press down and return.",
+        "press the item's shortcut (control+o, control+s, control+,), or press f10 then use the arrow "
+        "keys and return.",
+    )
+)
+
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
 POINT_PROMPT = """
@@ -45,13 +68,14 @@ point "Click the \\"Apply\\" button"   (one short mouse step: click, double clic
 """
 
 
-def system_prompt(space: str = "pixels", *, pointer: bool = False) -> str:
+def system_prompt(space: str = "pixels", *, pointer: bool = False, platform: str | None = None) -> str:
     """The planner prompt in the coordinate space the model writes.
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
+    platform: defaults to sys.platform; pass "win32" to get the Windows shortcuts.
     """
-    prompt = SYSTEM_PROMPT
+    prompt = WINDOWS_PROMPT if (platform or sys.platform) == "win32" else SYSTEM_PROMPT
     if space == "norm1000":
         prompt = prompt.replace("coordinates are pixels in the attached screenshot, origin top-left", GRID_NOTE)
     return prompt + (POINT_PROMPT if pointer else "")
@@ -85,7 +109,8 @@ def build_context(
         lines.append("Notes: " + " | ".join(notes[-5:]))
     screen = f"Screenshot: {frame.width}x{frame.height} px"
     if d is not None:
-        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} pt)"
+        unit = "px" if sys.platform == "win32" else "pt"
+        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} {unit})"
     screen += f", captured at t={frame.t:.2f}s"
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
