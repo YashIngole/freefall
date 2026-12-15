@@ -79,15 +79,23 @@ class Capturer:
 
     def _run(self) -> None:
         period = 1.0 / max(self.fps, 0.1)
-        while not self._stop.is_set():
-            start = time.monotonic()
-            try:
-                self.capture_once()
-            except Exception as exc:  # keep capturing; surface the last error
-                self.stats["errors"] += 1
-                self.last_error = str(exc)
-            elapsed = time.monotonic() - start
-            self._stop.wait(max(0.0, period - elapsed))
+        try:
+            while not self._stop.is_set():
+                start = time.monotonic()
+                try:
+                    self.capture_once()
+                except Exception as exc:  # keep capturing; surface the last error
+                    self.stats["errors"] += 1
+                    self.last_error = str(exc)
+                elapsed = time.monotonic() - start
+                self._stop.wait(max(0.0, period - elapsed))
+        finally:
+            close = getattr(self.backend, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:
+                    pass
 
     def start(self) -> "Capturer":
         if self._thread is None:

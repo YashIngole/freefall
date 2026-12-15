@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -112,7 +113,16 @@ class MSSBackend:
     def __init__(self) -> None:
         import mss
 
-        self._mss = mss.mss()
+        # mss objects are thread-affine on Windows and cache a large GDI
+        # DIBSection, so keep one lazily-created instance per capture thread.
+        self._mss = getattr(mss, "MSS", mss.mss)
+        self._local = threading.local()
+
+    def _session(self):
+        sct = getattr(self._local, "sct", None)
+        if sct is None:
+            sct = self._local.sct = self._mss()
+        return sct
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
         region = {
@@ -121,13 +131,32 @@ class MSSBackend:
             "width": int(display.width_pt),
             "height": int(display.height_pt),
         }
-        shot = self._mss.grab(region)
+        shot = self._session().grab(region)
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
         return downscale(img, max_edge)
+
+    def close(self) -> None:
+        sct = getattr(self._local, "sct", None)
+        if sct is not None:
+            self._local.sct = None
+            close = getattr(sct, "close", None)
+            if close is not None:
+                close()
 
 
 def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = None):
     errors = []
+    if sys.platform == "win32":
+        # ScreenCaptureKit and app-exclusion filters are macOS-only; on Windows
+        # the portable mss (GDI) backend is the capture path.
+        if prefer in ("sck", "screencapturekit"):
+            raise CaptureError("sck is macOS-only; use --capture-backend mss on Windows")
+        if prefer in ("auto", "mss"):
+            try:
+                return MSSBackend()
+            except Exception as exc:
+                errors.append(f"mss: {exc}")
+        raise CaptureError("; ".join(errors) or f"unknown capture backend {prefer}")
     if prefer in ("auto", "sck", "screencapturekit"):
         try:
             return SCKBackend(exclude_bundle_ids)
